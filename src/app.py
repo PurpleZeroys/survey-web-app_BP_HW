@@ -1,7 +1,13 @@
+"""Точка входа приложения."""
+
 from fastapi import FastAPI
-from src.api import polls
-from src.api import benchmarks, polls_ai, auth, health
-from fastapi.security import HTTPBearer
+
+from src.api import auth, benchmarks, health, polls, polls_ai
+from src.core.config import settings
+from src.core.logging_config import setup_logging
+
+setup_logging(debug=settings.DEBUG)
+
 app = FastAPI(
     title="Poll Application",
     description="API для управления опросами",
@@ -11,15 +17,9 @@ app = FastAPI(
 app.include_router(polls.router)
 app.include_router(health.router)
 app.include_router(auth.router)
-
 app.include_router(polls_ai.router)
-
 app.include_router(benchmarks.router)
 
-# 🔑 Добавляем схему безопасности для Swagger
-security = HTTPBearer(auto_error=False)
-app.openapi_schema = None  # Сброс кэша схемы, если меняете на лету
-
-# Явно регистрируем security scheme для OpenAPI
-app.openapi_tags = [{"name": "Polls", "description": "Управление опросами"}]
-
+# Схема безопасности BearerAuth для Swagger регистрируется в
+# src/security/security.py через HTTPBearer(auto_error=False) —
+# здесь дополнительные хаки не нужны.

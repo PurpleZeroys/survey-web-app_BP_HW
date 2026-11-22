@@ -137,9 +137,9 @@
 | text_value | Текст |
 
 Логика:
-- выбор → option_id  
-- текст → text_value  
-- multiple_choice → несколько строк  
+- выбор → option_id
+- текст → text_value
+- multiple_choice → несколько строк
 
 ---
 
@@ -201,53 +201,53 @@ polls → ai_requests
 
 ## Подробно
 
-- Один пользователь может создать несколько опросов  
-- Один пользователь может иметь подписку  
-- Один пользователь может делать AI-запросы  
+- Один пользователь может создать несколько опросов
+- Один пользователь может иметь подписку
+- Один пользователь может делать AI-запросы
 
-- Один опрос содержит вопросы  
-- Один вопрос содержит варианты  
+- Один опрос содержит вопросы
+- Один вопрос содержит варианты
 
-- Один опрос проходит много пользователей  
-- Один submission содержит ответы  
+- Один опрос проходит много пользователей
+- Один submission содержит ответы
 
 - Один опрос может иметь:
-  - AI-резюме  
-  - AI-чат  
-  - AI-запросы  
+  - AI-резюме
+  - AI-чат
+  - AI-запросы
 
 ---
 
 # Constraints
 
-- FOREIGN KEY  
-- ON DELETE CASCADE  
-- UNIQUE (poll_id, respondent_token)  
+- FOREIGN KEY
+- ON DELETE CASCADE
+- UNIQUE (poll_id, respondent_token)
 
 CHECK:
-- questions.type  
-- polls.status  
-- subscriptions.plan  
-- subscriptions.status  
-- ai_requests.request_type  
+- questions.type
+- polls.status
+- subscriptions.plan
+- subscriptions.status
+- ai_requests.request_type
 
 ---
 
 # Indexes
 
-- questions.poll_id  
-- question_options.question_id  
-- submissions.poll_id  
-- answers.submission_id  
-- answers.question_id  
-- answers.option_id  
-- ai_summaries.poll_id  
-- ai_chat_messages.poll_id  
-- polls.created_by_user_id  
-- polls.status  
-- subscriptions.user_id  
-- ai_requests.user_id  
-- ai_requests.poll_id  
+- questions.poll_id
+- question_options.question_id
+- submissions.poll_id
+- answers.submission_id
+- answers.question_id
+- answers.option_id
+- ai_summaries.poll_id
+- ai_chat_messages.poll_id
+- polls.created_by_user_id
+- polls.status
+- subscriptions.user_id
+- ai_requests.user_id
+- ai_requests.poll_id
 
 ---
 
@@ -256,39 +256,39 @@ CHECK:
 Используется respondent_token.
 
 Позволяет:
-- не хранить личные данные  
-- ограничить повторные ответы  
+- не хранить личные данные
+- ограничить повторные ответы
 
 ---
 
 # Data Flow
 
-1. Создание опроса → polls, questions, options  
-2. Прохождение → submissions  
-3. Ответы → answers  
-4. Аналитика → aggregation  
-5. AI → summaries / chat  
-6. Логи AI → ai_requests  
+1. Создание опроса → polls, questions, options
+2. Прохождение → submissions
+3. Ответы → answers
+4. Аналитика → aggregation
+5. AI → summaries / chat
+6. Логи AI → ai_requests
 
 ---
 
 # AI Integration
 
-- ai_summaries — кэш анализа  
-- ai_chat_messages — диалог  
-- ai_requests — лимиты  
+- ai_summaries — кэш анализа
+- ai_chat_messages — диалог
+- ai_requests — лимиты
 
 ---
 
 # Subscription Logic
 
 Тарифы:
-- free  
-- pro  
-- enterprise  
+- free
+- pro
+- enterprise
 
 Ограничения:
-- опросы  
-- ответы  
-- участники  
-- AI-запросы  
+- опросы
+- ответы
+- участники
+- AI-запросы

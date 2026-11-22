@@ -22,16 +22,19 @@ async def get_benchmark_summary(db: AsyncSession = Depends(get_assync_db)):
     Возвращает сводные метрики генерации опросов и рекомендацию лучшей модели.
     """
     # 1. Загрузка сырых данных
-    stmt = select(AiRequest, Poll.published_at).outerjoin(
-        Poll, AiRequest.poll_id == Poll.id
-    ).where(AiRequest.request_type == "generate_poll")
+    stmt = (
+        select(AiRequest, Poll.published_at)
+        .outerjoin(Poll, AiRequest.poll_id == Poll.id)
+        .where(AiRequest.request_type == "generate_poll")
+    )
     result = await db.execute(stmt)
     rows = result.all()
 
     if not rows:
         raise HTTPException(
             status_code=404,
-            detail="Нет данных для бенчмарка. Сгенерируйте хотя бы один опрос через AI.")
+            detail="Нет данных для бенчмарка. Сгенерируйте хотя бы один опрос через AI.",
+        )
 
     # 2. Базовая агрегация
     total = len(rows)
@@ -39,7 +42,7 @@ async def get_benchmark_summary(db: AsyncSession = Depends(get_assync_db)):
     valid_schema = sum(1 for r, _ in rows if r.is_valid_schema)
     errors = sum(1 for r, _ in rows if r.error_type is not None)
     latencies = sorted([r.latency_ms for r, _ in rows if r.latency_ms is not None])
-    tokens = sum(r.estimated_tokens or 0 for r, _ in rows)
+    sum(r.estimated_tokens or 0 for r, _ in rows)
     drafts_created = sum(1 for r, _ in rows if r.poll_id is not None)
     accepted_without_edit = sum(
         1 for r, _ in rows if r.poll_id is not None and r.user_edited_draft is False
@@ -60,13 +63,22 @@ async def get_benchmark_summary(db: AsyncSession = Depends(get_assync_db)):
     for r, _ in rows:
         m = r.model or "unknown"
         if m not in model_stats:
-            model_stats[m] = {"total": 0, "valid_schema": 0, "accepted": 0, "latencies": [], "tokens": 0}
+            model_stats[m] = {
+                "total": 0,
+                "valid_schema": 0,
+                "accepted": 0,
+                "latencies": [],
+                "tokens": 0,
+            }
         model_stats[m]["total"] += 1
-        if r.is_valid_schema: model_stats[m]["valid_schema"] += 1
+        if r.is_valid_schema:
+            model_stats[m]["valid_schema"] += 1
         if r.poll_id is not None and r.user_edited_draft is False:
             model_stats[m]["accepted"] += 1
-        if r.latency_ms: model_stats[m]["latencies"].append(r.latency_ms)
-        if r.estimated_tokens: model_stats[m]["tokens"] += r.estimated_tokens
+        if r.latency_ms:
+            model_stats[m]["latencies"].append(r.latency_ms)
+        if r.estimated_tokens:
+            model_stats[m]["tokens"] += r.estimated_tokens
 
     # 5. Выбор лучшей модели (взвешенный скоринг)
     best_model = None
@@ -81,8 +93,8 @@ async def get_benchmark_summary(db: AsyncSession = Depends(get_assync_db)):
         cost = (data["tokens"] / 1000) * _MODEL_PRICES.get(m, 0)
 
         # Формула: 40% качество + 30% скорость + 20% цена + 10% принятие без правок
-        speed_score = max(0.0, 1 - (avg_lat / 5000))      # <5с = 1.0, >5с = 0.0
-        cost_score = max(0.0, 1 - (cost * 1000))         # <$0.001 = 1.0
+        speed_score = max(0.0, 1 - (avg_lat / 5000))  # <5с = 1.0, >5с = 0.0
+        cost_score = max(0.0, 1 - (cost * 1000))  # <$0.001 = 1.0
         score = (schema_rate * 0.4) + (speed_score * 0.3) + (cost_score * 0.2) + (accept_rate * 0.1)
 
         if score > best_score:
@@ -94,8 +106,8 @@ async def get_benchmark_summary(db: AsyncSession = Depends(get_assync_db)):
                     "schema_adherence_rate": round(schema_rate, 3),
                     "avg_latency_ms": round(avg_lat, 1),
                     "acceptance_rate": round(accept_rate, 3),
-                    "estimated_cost_per_request_usd": round(cost, 6)
-                }
+                    "estimated_cost_per_request_usd": round(cost, 6),
+                },
             }
 
     # 6. Формирование ответа
@@ -107,9 +119,11 @@ async def get_benchmark_summary(db: AsyncSession = Depends(get_assync_db)):
             "avg_latency_ms": round(avg_latency, 1),
             "p95_latency_ms": round(p95_latency, 1),
             "error_rate_pct": round((errors / total) * 100, 1),
-            "draft_acceptance_pct": round((accepted_without_edit / max(drafts_created, 1)) * 100, 1),
-            "avg_time_to_publish_sec": round(avg_time_to_publish, 1)
+            "draft_acceptance_pct": round(
+                (accepted_without_edit / max(drafts_created, 1)) * 100, 1
+            ),
+            "avg_time_to_publish_sec": round(avg_time_to_publish, 1),
         },
         "recommendation": best_model,
-        "scoring_formula": "Score = 0.4*Schema + 0.3*Speed + 0.2*Cost + 0.1*Acceptance"
+        "scoring_formula": "Score = 0.4*Schema + 0.3*Speed + 0.2*Cost + 0.1*Acceptance",
     }

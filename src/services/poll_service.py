@@ -1,21 +1,36 @@
 import logging
 from collections import defaultdict
 from datetime import datetime, timezone
-from typing import Any, Optional
-from typing import List
+from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import cast
-from sqlalchemy import select, and_, func, Integer, delete, update
+from sqlalchemy import Integer, and_, cast, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
-from src.api_schemas.poll import QuestionCreate, PollCreate, VoteRequest, AnswerRequest, PollSummary, \
-    PollStatusUpdate, OptionResult, PollResultsResponse, AverageValue, QuestionOptionCreate
-from src.api_schemas.poll import QuestionResult
-from src.db.models import Poll, Question, QuestionOption, Submission, Answer, AiRequest, AiChatMessage
+from src.api_schemas.poll import (
+    AnswerRequest,
+    AverageValue,
+    OptionResult,
+    PollCreate,
+    PollResultsResponse,
+    PollStatusUpdate,
+    PollSummary,
+    QuestionCreate,
+    QuestionOptionCreate,
+    QuestionResult,
+    VoteRequest,
+)
+from src.db.models import (
+    AiChatMessage,
+    AiRequest,
+    Answer,
+    Poll,
+    Question,
+    QuestionOption,
+    Submission,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,10 +44,7 @@ async def _get_poll_stats(db: AsyncSession, poll_id: int) -> dict:
 
     votes_res = await db.execute(votes_stmt)
     questions_res = await db.execute(questions_stmt)
-    return {
-        "total_votes": votes_res.scalar() or 0,
-        "questions_count": questions_res.scalar() or 0
-    }
+    return {"total_votes": votes_res.scalar() or 0, "questions_count": questions_res.scalar() or 0}
 
 
 def _build_poll_summary(poll_data, stats: dict) -> PollSummary:
@@ -45,14 +57,12 @@ def _build_poll_summary(poll_data, stats: dict) -> PollSummary:
         created_at=poll_data.created_at,
         expires_at=poll_data.expires_at,
         total_votes=stats["total_votes"],
-        questions_count=stats["questions_count"]
+        questions_count=stats["questions_count"],
     )
 
 
 async def _sync_questions_tree(
-        db: AsyncSession,
-        poll: Poll,
-        questions_in: List[QuestionCreate]
+    db: AsyncSession, poll: Poll, questions_in: list[QuestionCreate]
 ) -> None:
     """
     Синхронизирует дерево вопросов и вариантов ответов для опроса.
@@ -62,13 +72,8 @@ async def _sync_questions_tree(
     types_with_options = ("single_choice", "multiple_choice", "scale")
     q_positions = _resolve_positions(questions_in)
 
-    for q_in, q_pos in zip(questions_in, q_positions):
-        question = Question(
-            poll_id=poll.id,
-            text=q_in.text,
-            type=q_in.type,
-            position=q_pos
-        )
+    for q_in, q_pos in zip(questions_in, q_positions, strict=False):
+        question = Question(poll_id=poll.id, text=q_in.text, type=q_in.type, position=q_pos)
         # is_required: применяем только при явной передаче
         if q_in.is_required is not None:
             question.is_required = q_in.is_required
@@ -86,15 +91,11 @@ async def _sync_questions_tree(
 
             if options:
                 o_positions = _resolve_positions(options)
-                for o_in, o_pos in zip(options, o_positions):
-                    db.add(QuestionOption(
-                        question_id=question.id,
-                        text=o_in.text,
-                        position=o_pos
-                    ))
+                for o_in, o_pos in zip(options, o_positions, strict=False):
+                    db.add(QuestionOption(question_id=question.id, text=o_in.text, position=o_pos))
 
 
-def _resolve_positions(items: List[Any]) -> List[int]:
+def _resolve_positions(items: list[Any]) -> list[int]:
     """
     Нормализует порядковые номера.
     Если позиции пропущены, дублируются или не идут подряд 1..N → генерирует заново.
@@ -119,10 +120,7 @@ async def create_poll_service(db: AsyncSession, poll_in: PollCreate, user_id: in
     Возвращает ID созданного опроса.
     """
     #  Базовый опрос (только обязательные поля)
-    poll = Poll(
-        title=poll_in.title,
-        description=poll_in.description,
-        created_by_user_id=user_id)
+    poll = Poll(title=poll_in.title, description=poll_in.description, created_by_user_id=user_id)
 
     # Опциональные поля: применяем ТОЛЬКО явно переданные клиентом.
     for field_name, value in poll_in.model_dump(exclude={"questions"}, exclude_none=True).items():
@@ -150,10 +148,7 @@ async def create_poll_service(db: AsyncSession, poll_in: PollCreate, user_id: in
             update_stmt = (
                 update(AiRequest)
                 .where(AiRequest.session_token == session_token)
-                .values(
-                    poll_id=poll.id,
-                    user_edited_draft=was_edited
-                )
+                .values(poll_id=poll.id, user_edited_draft=was_edited)
             )
             result = await db.execute(update_stmt)
 
@@ -168,11 +163,15 @@ async def create_poll_service(db: AsyncSession, poll_in: PollCreate, user_id: in
                 AiChatMessage(
                     poll_id=poll.id,
                     role="user",
-                    message_text=poll_in.ai_generation_prompt or "Генерация опроса через AI"),
+                    message_text=poll_in.ai_generation_prompt or "Генерация опроса через AI",
+                ),
                 AiChatMessage(
                     poll_id=poll.id,
                     role="assistant",
-                    message_text=poll_in.model_dump_json(exclude={"ai_request_session_token", "ai_generation_prompt"}))
+                    message_text=poll_in.model_dump_json(
+                        exclude={"ai_request_session_token", "ai_generation_prompt"}
+                    ),
+                ),
             ]
             db.add_all(chat_messages)
             logger.info(f"✅ Чат сохранён для poll_id={poll.id}")
@@ -192,14 +191,14 @@ async def create_poll_service(db: AsyncSession, poll_in: PollCreate, user_id: in
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Ошибка валидации данных опроса: нарушены ограничения БД"
-        )
+            detail="Ошибка валидации данных опроса: нарушены ограничения БД",
+        ) from None
     except Exception:
         await db.rollback()
         raise
 
 
-async def get_poll_with_details(db: AsyncSession, poll_id: int) -> Optional[Poll]:
+async def get_poll_with_details(db: AsyncSession, poll_id: int) -> Poll | None:
     """
     Загружает опрос с вопросами и вариантами ответов.
     Вопросы и варианты автоматически сортируются по position на уровне БД.
@@ -207,28 +206,22 @@ async def get_poll_with_details(db: AsyncSession, poll_id: int) -> Optional[Poll
     stmt = (
         select(Poll)
         .where(Poll.id == poll_id)
-        .options(
-            selectinload(Poll.questions).selectinload(Question.options)
-        )
+        .options(selectinload(Poll.questions).selectinload(Question.options))
     )
     result = await db.execute(stmt)
     return result.scalar_one_or_none()
 
 
-async def start_vote_service(poll_id: int,
-                             respondent_token: str,
-                             db: AsyncSession):
+async def start_vote_service(poll_id: int, respondent_token: str, db: AsyncSession):
     started_time = datetime.now(timezone.utc)
     """Проверка существования и активности опроса"""
-    poll_query = select(Poll).where(
-        and_(Poll.id == poll_id, Poll.status == 'active')
-    )
+    poll_query = select(Poll).where(and_(Poll.id == poll_id, Poll.status == "active"))
     result_poll = await db.execute(poll_query)
     poll = result_poll.scalar_one_or_none()
     if not poll:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Опрос не найден или не активен/достигнут лимит участников"
+            detail="Опрос не найден или не активен/достигнут лимит участников",
         )
     """Проверка, начал ли уже пользователь прохождение опроса"""
     existing_submission_query = select(Submission).where(
@@ -247,7 +240,7 @@ async def start_vote_service(poll_id: int,
         poll_id=poll_id,
         respondent_token=respondent_token,
         started_at=started_time,
-        completed_at=None  # Явно указываем, что опрос не завершен
+        completed_at=None,  # Явно указываем, что опрос не завершен
     )
     db.add(new_submission)
     try:
@@ -258,31 +251,29 @@ async def start_vote_service(poll_id: int,
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Ошибка при начале прохождения опроса: {str(e)}"
-        )
+            detail=f"Ошибка при начале прохождения опроса: {e!s}",
+        ) from e
 
 
-async def vote_poll_service(poll_id: int,
-                            vote: VoteRequest,
-                            respondent_token: str,
-                            db: AsyncSession):
+async def vote_poll_service(
+    poll_id: int, vote: VoteRequest, respondent_token: str, db: AsyncSession
+):
     completed_time = datetime.now(timezone.utc)
     """Проверка существования и активности опроса"""
-    poll_query = select(Poll).where(
-        and_(Poll.id == poll_id, Poll.status == 'active')
-    ).with_for_update()
+    poll_query = (
+        select(Poll).where(and_(Poll.id == poll_id, Poll.status == "active")).with_for_update()
+    )
     result_poll = await db.execute(poll_query)
     poll = result_poll.scalar_one_or_none()
     if not poll:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Опрос не найден или не активен/достигнут лимит участников"
+            detail="Опрос не найден или не активен/достигнут лимит участников",
         )
     """Проверка истечения времени для ответа"""
     if poll.expires_at and poll.expires_at < completed_time.replace(tzinfo=None):
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Время для прохождения опроса истекло"
+            status_code=status.HTTP_404_NOT_FOUND, detail="Время для прохождения опроса истекло"
         )
     """Проверка, голосовал ли уже пользователь в этом опросе
     Логика:
@@ -294,7 +285,7 @@ async def vote_poll_service(poll_id: int,
             and_(
                 Submission.poll_id == poll_id,
                 Submission.respondent_token == respondent_token,
-                Submission.completed_at.isnot(None)
+                Submission.completed_at.isnot(None),
             )
         )
         result_submission = await db.execute(submission_query)
@@ -303,21 +294,24 @@ async def vote_poll_service(poll_id: int,
             # Пользователь уже голосовал - отклоняем голос
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Вы уже участвовали в этом опросе. Повторное голосование невозможно."
+                detail="Вы уже участвовали в этом опросе. Повторное голосование невозможно.",
             )
-    sub_query = select(Submission).where(
-        and_(
-            Submission.poll_id == poll_id,
-            Submission.respondent_token == respondent_token,
-            Submission.completed_at.is_(None)  # Ищем только незавершенные
+    sub_query = (
+        select(Submission)
+        .where(
+            and_(
+                Submission.poll_id == poll_id,
+                Submission.respondent_token == respondent_token,
+                Submission.completed_at.is_(None),  # Ищем только незавершенные
+            )
         )
-    ).order_by(Submission.started_at.desc())  # Берем самую свежую попытку
+        .order_by(Submission.started_at.desc())
+    )  # Берем самую свежую попытку
     result_sub = await db.execute(sub_query)
     sub = result_sub.scalar_one_or_none()
     if sub is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Прохождение опроса не начато"
+            status_code=status.HTTP_404_NOT_FOUND, detail="Прохождение опроса не начато"
         )
     sub.completed_at = completed_time
     await db.flush()
@@ -333,23 +327,20 @@ async def vote_poll_service(poll_id: int,
         if question_id in checked_questions:
             continue  # если вопрос уже проверен - пропускаем
         question_query = select(Question).where(
-            and_(
-                Question.id == question_id,
-                Question.poll_id == poll_id
-            )
+            and_(Question.id == question_id, Question.poll_id == poll_id)
         )
         result_question = await db.execute(question_query)
         question = result_question.scalar_one_or_none()
         if not question:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Вопрос id:'{question_id}' не найден в опросе"
+                detail=f"Вопрос id:'{question_id}' не найден в опросе",
             )
         # Проверка для single_choice: не более одного ответа
         if question.type in ("single_choice", "scale") and len(answers) > 1:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"На вопрос '{question.position}.{question.text}' (single_choice/scale) передано {len(answers)} ответа. Допустим только один."
+                detail=f"На вопрос '{question.position}.{question.text}' (single_choice/scale) передано {len(answers)} ответа. Допустим только один.",
             )
         # Проверка для multiple_choice: не более одного голоса за один из вариантов ответа
         if question.type == "multiple_choice":
@@ -359,21 +350,19 @@ async def vote_poll_service(poll_id: int,
             if len(option_ids) != len(set(option_ids)):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"На вопрос '{question.position}.{question.text}' (multiple_choice) обнаружены дубликаты вариантов ответов. Каждый вариант можно выбрать только один раз."
+                    detail=f"На вопрос '{question.position}.{question.text}' (multiple_choice) обнаружены дубликаты вариантов ответов. Каждый вариант можно выбрать только один раз.",
                 )
         checked_questions.add(question_id)
     """Проверка на наличие обязательных ответов"""
     # Получаем список вопросов из опроса
-    questions_query = select(Question).where(
-        Question.poll_id == poll_id
-    )
+    questions_query = select(Question).where(Question.poll_id == poll_id)
     result_questions = await db.execute(questions_query)
     questions = result_questions.scalars().all()
     for question in questions:
         if question.is_required and question.id not in answers_by_question:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Не получен ответ на обязательный вопрос: '{question.position}.{question.text}' "
+                detail=f"Не получен ответ на обязательный вопрос: '{question.position}.{question.text}' ",
             )
     """Проверка существования варианта ответа"""
     for answer in answers_list:
@@ -381,7 +370,7 @@ async def vote_poll_service(poll_id: int,
             answer_query = select(QuestionOption).where(
                 and_(
                     QuestionOption.id == answer.option_id,
-                    QuestionOption.question_id == answer.question_id
+                    QuestionOption.question_id == answer.question_id,
                 )
             )
             result_answer = await db.execute(answer_query)
@@ -389,7 +378,7 @@ async def vote_poll_service(poll_id: int,
             if not option:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Вариант ответа id:'{answer.option_id}' не найден или не принадлежит указанному вопросу"
+                    detail=f"Вариант ответа id:'{answer.option_id}' не найден или не принадлежит указанному вопросу",
                 )
     # Создаем ответ пользователя
     answers = []
@@ -398,7 +387,7 @@ async def vote_poll_service(poll_id: int,
             submission_id=sub.id,
             question_id=answer.question_id,
             option_id=answer.option_id,
-            text_value=answer.text_value
+            text_value=answer.text_value,
         )
         db.add(answer)
         added_answer = AnswerRequest.model_validate(answer)
@@ -406,7 +395,9 @@ async def vote_poll_service(poll_id: int,
     """Проверка на соответствие максимальному числу участников"""
     if poll.max_participants is not None:
         count_res = await db.execute(
-            select(func.count(Submission.id)).where(Submission.poll_id == poll_id, Submission.completed_at.isnot(None))
+            select(func.count(Submission.id)).where(
+                Submission.poll_id == poll_id, Submission.completed_at.isnot(None)
+            )
         )
         current_count = count_res.scalar() or 0
         if current_count >= poll.max_participants:
@@ -417,8 +408,8 @@ async def vote_poll_service(poll_id: int,
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Ошибка при сохранении ответа: {str(e)}"  # str(e) для отлдаки
-        )
+            detail=f"Ошибка при сохранении ответа: {e!s}",  # str(e) для отлдаки
+        ) from e
     return answers
 
 
@@ -427,20 +418,18 @@ async def get_list_polls(db: AsyncSession, user_id: int) -> list[PollSummary]:
     Возвращает список опросов пользователя с подсчитанным количеством завершённых голосов
     и количеством вопросов в опроснике.
     """
-    votes_subq = select(func.count(Submission.id)).where(
-        Submission.poll_id == Poll.id, Submission.completed_at.isnot(None)
-    ).scalar_subquery()
+    votes_subq = (
+        select(func.count(Submission.id))
+        .where(Submission.poll_id == Poll.id, Submission.completed_at.isnot(None))
+        .scalar_subquery()
+    )
 
-    questions_subq = select(func.count(Question.id)).where(
-        Question.poll_id == Poll.id
-    ).scalar_subquery()
+    questions_subq = (
+        select(func.count(Question.id)).where(Question.poll_id == Poll.id).scalar_subquery()
+    )
 
     stmt = (
-        select(
-            Poll,
-            votes_subq.label("total_votes"),
-            questions_subq.label("questions_count")
-        )
+        select(Poll, votes_subq.label("total_votes"), questions_subq.label("questions_count"))
         .where(Poll.created_by_user_id == user_id)
         .order_by(Poll.created_at.desc())
     )
@@ -448,18 +437,16 @@ async def get_list_polls(db: AsyncSession, user_id: int) -> list[PollSummary]:
     result = await db.execute(stmt)
     rows = result.all()
     return [
-        _build_poll_summary(row.Poll, {
-            "total_votes": row.total_votes or 0,
-            "questions_count": row.questions_count or 0
-        })
-        for row in rows]
+        _build_poll_summary(
+            row.Poll,
+            {"total_votes": row.total_votes or 0, "questions_count": row.questions_count or 0},
+        )
+        for row in rows
+    ]
 
 
 async def update_poll_status_service(
-        db: AsyncSession,
-        poll_id: int,
-        user_id: int,
-        status_in: PollStatusUpdate
+    db: AsyncSession, poll_id: int, user_id: int, status_in: PollStatusUpdate
 ) -> PollSummary:
     """Обновляет статус опроса и возвращает актуальную сводку."""
 
@@ -467,8 +454,10 @@ async def update_poll_status_service(
     poll = (await db.execute(stmt)).scalar_one_or_none()
 
     if not poll:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
-                            detail="Опрос не найден или у вас нет прав на его изменение")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Опрос не найден или у вас нет прав на его изменение",
+        )
 
     if poll.status == "active" and status_in.status == "draft":
         raise HTTPException(400, detail="Нельзя вернуть активный опрос в черновик")
@@ -482,10 +471,7 @@ async def update_poll_status_service(
 
 
 async def update_poll_service(
-        db: AsyncSession,
-        poll_id: int,
-        user_id: int,
-        poll_update: PollCreate
+    db: AsyncSession, poll_id: int, user_id: int, poll_update: PollCreate
 ) -> PollSummary:
     """
     Полное обновление черновика опроса.
@@ -495,17 +481,21 @@ async def update_poll_service(
     poll = (await db.execute(stmt)).scalar_one_or_none()
 
     if not poll:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
-                            detail="Опрос не найден или у вас нет прав на его изменение")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Опрос не найден или у вас нет прав на его изменение",
+        )
     if poll.status != "draft":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Редактировать можно только опросы в статусе draft")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Редактировать можно только опросы в статусе draft",
+        )
 
     try:
         # 2.ОБНОВЛЕНИЕ ПОЛЕЙ
         update_data = poll_update.model_dump(
-            exclude={"questions"},
-            exclude_unset=True)  # Меняет только явно переданные поля
+            exclude={"questions"}, exclude_unset=True
+        )  # Меняет только явно переданные поля
         for field, value in update_data.items():
             if hasattr(poll, field):
                 setattr(poll, field, value)
@@ -518,7 +508,8 @@ async def update_poll_service(
         await db.execute(
             delete(QuestionOption).where(
                 QuestionOption.question_id.in_(
-                    select(Question.id).where(Question.poll_id == poll_id))
+                    select(Question.id).where(Question.poll_id == poll_id)
+                )
             )
         )
         await db.execute(delete(Question).where(Question.poll_id == poll_id))
@@ -531,8 +522,10 @@ async def update_poll_service(
 
     except IntegrityError:
         await db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                            detail="Ошибка валидации данных опроса: нарушены ограничения БД")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Ошибка валидации данных опроса: нарушены ограничения БД",
+        ) from None
     except Exception:
         await db.rollback()
         raise
@@ -540,19 +533,15 @@ async def update_poll_service(
     stats = await _get_poll_stats(db, poll.id)
     return _build_poll_summary(poll, stats)
 
-async def get_poll_results(poll_id: int,
-                           user_id: int,
-                           db: AsyncSession):
+
+async def get_poll_results(poll_id: int, user_id: int, db: AsyncSession):
     """Проверка существования опроса"""
-    poll_query = select(Poll).where(
-        and_(Poll.id == poll_id, Poll.created_by_user_id == user_id)
-    )
+    poll_query = select(Poll).where(and_(Poll.id == poll_id, Poll.created_by_user_id == user_id))
     result_poll = await db.execute(poll_query)
     poll = result_poll.scalar_one_or_none()
     if poll is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Опрос не найден или не активен"
+            status_code=status.HTTP_404_NOT_FOUND, detail="Опрос не найден или не активен"
         )
     """Общий подсчёт голосов"""
     total_votes_query = select(func.count(Submission.id)).where(
@@ -563,11 +552,21 @@ async def get_poll_results(poll_id: int,
         total_votes = 0
     """Подсчёт голосов по вариантам ответа"""
     votes_opt_query = (
-        select(QuestionOption.question_id, QuestionOption.text, QuestionOption.position, func.count(Answer.id))
+        select(
+            QuestionOption.question_id,
+            QuestionOption.text,
+            QuestionOption.position,
+            func.count(Answer.id),
+        )
         .outerjoin(Answer, QuestionOption.id == Answer.option_id)
         .join(Question, QuestionOption.question_id == Question.id)
         .where(Question.poll_id == poll_id)
-        .group_by(QuestionOption.id, QuestionOption.question_id, QuestionOption.text, QuestionOption.position)
+        .group_by(
+            QuestionOption.id,
+            QuestionOption.question_id,
+            QuestionOption.text,
+            QuestionOption.position,
+        )
     )
     votes_opt_results = await db.execute(votes_opt_query)  # число ответов по вариантам
     votes_q_query = (
@@ -579,13 +578,11 @@ async def get_poll_results(poll_id: int,
     )
     votes_q_results = await db.execute(votes_q_query)  # число ответов по вопросу
     """Подсчёт среднего времени прохождения опроса"""
-    avg_time_query = select(
-        func.avg(Submission.completed_at - Submission.started_at)
-    ).where(
+    avg_time_query = select(func.avg(Submission.completed_at - Submission.started_at)).where(
         and_(
             Submission.poll_id == poll_id,
             Submission.started_at.isnot(None),
-            Submission.completed_at.isnot(None)
+            Submission.completed_at.isnot(None),
         )
     )
     avg_time_result = await db.execute(avg_time_query)
@@ -594,19 +591,22 @@ async def get_poll_results(poll_id: int,
         avg_completion_time.total_seconds() if avg_completion_time else 0.0
     )
     """Подсчёт отклика на опрос"""
-    total_submissions_query = select(func.count(Submission.id)).where(
-        Submission.poll_id == poll_id
-    )
+    total_submissions_query = select(func.count(Submission.id)).where(Submission.poll_id == poll_id)
     total_submissions = (await db.execute(total_submissions_query)).scalar_one_or_none() or 0
-    response_rate_val = round(total_votes / total_submissions * 100, 2) if total_submissions > 0 else 0.0
+    response_rate_val = (
+        round(total_votes / total_submissions * 100, 2) if total_submissions > 0 else 0.0
+    )
     """Информация о вопросах для вывода"""
     questions_query = select(Question.id, Question.position, Question.text, Question.type).where(
-        Question.poll_id == poll_id)
+        Question.poll_id == poll_id
+    )
     questions_result = await db.execute(questions_query)
     questions_map = {q.id: (q.position, q.text, q.type) for q in questions_result.all()}
     """Сохранение числа ответов по вариантам"""
-    votes_data = [(question_id, option_text, option_pos, count) for question_id, option_text, option_pos, count in
-                  votes_opt_results.all()]
+    votes_data = [
+        (question_id, option_text, option_pos, count)
+        for question_id, option_text, option_pos, count in votes_opt_results.all()
+    ]
     votes_q_data = {q.id: q.q_count for q in votes_q_results.all()}
     votes_list = []
     for question_id in questions_map:
@@ -614,14 +614,19 @@ async def get_poll_results(poll_id: int,
         text_answers = []
         question_pos, question_text, question_type = questions_map[question_id]
         if question_type != "text":
-            for q_id, option_text, option_pos, count in votes_data:  # Сохраняем результаты по вариантам
+            for (
+                q_id,
+                option_text,
+                option_pos,
+                count,
+            ) in votes_data:  # Сохраняем результаты по вариантам
                 q_count = votes_q_data[question_id]
                 if q_id == question_id:
                     option_result = OptionResult(
                         option_position=option_pos,
                         option=option_text,
                         votes=count,
-                        percentage=round(count / q_count * 100, 2) if q_count > 0 else 0.0
+                        percentage=round(count / q_count * 100, 2) if q_count > 0 else 0.0,
                     )
                     results_list.append(option_result)
             # Сортируем по позиции
@@ -632,10 +637,10 @@ async def get_poll_results(poll_id: int,
                 .join(Question, Answer.question_id == Question.id)
                 .where(
                     Question.poll_id == poll_id,
-                    Question.type == 'text',
+                    Question.type == "text",
                     Answer.text_value.isnot(None),
-                    Answer.text_value != '',  # ← исключаем пустые строки
-                    Answer.text_value != 'string'  # ← исключаем "string"
+                    Answer.text_value != "",  # ← исключаем пустые строки
+                    Answer.text_value != "string",  # ← исключаем "string"
                 )
             )
             # Выполнение и сохранение в list
@@ -647,23 +652,23 @@ async def get_poll_results(poll_id: int,
             question_position=question_pos,
             question_type=question_type,
             question_votes=results_list,
-            text_answers=text_answers if text_answers else []
+            text_answers=text_answers if text_answers else [],
         )
         votes_list.append(question_result)
     """Подсчёт среднего значения для опросов с типом scale"""
     avg_res_list = []
-    if any(q[2] == 'scale' for q in questions_map.values()):
+    if any(q[2] == "scale" for q in questions_map.values()):
         rating_avg_query = (
             select(
-                Question.id.label('question_id'),
-                func.avg(QuestionOption.text.cast(Integer)).label('avg_rating')
+                Question.id.label("question_id"),
+                func.avg(QuestionOption.text.cast(Integer)).label("avg_rating"),
             )
             .join(QuestionOption, Question.id == QuestionOption.question_id)
             .join(Answer, QuestionOption.id == Answer.option_id)
             .where(
                 Question.poll_id == poll_id,
-                Question.type == 'scale',
-                QuestionOption.text.regexp_match(r'^-?\d+$')
+                Question.type == "scale",
+                QuestionOption.text.regexp_match(r"^-?\d+$"),
             )
             .group_by(Question.id)
         )
@@ -671,12 +676,14 @@ async def get_poll_results(poll_id: int,
         for q_id, avg_val in rating_results:
             if avg_val is not None:
                 q_pos, q_text, _ = questions_map[q_id]
-                avg_res_list.append(AverageValue(
-                    question_id=q_id,
-                    question_text=q_text,
-                    question_position=q_pos,
-                    avg_value=round(float(avg_val), 2),
-                ))
+                avg_res_list.append(
+                    AverageValue(
+                        question_id=q_id,
+                        question_text=q_text,
+                        question_position=q_pos,
+                        avg_value=round(float(avg_val), 2),
+                    )
+                )
     results_response = PollResultsResponse(
         id=poll.id,
         title=poll.title,
@@ -688,26 +695,19 @@ async def get_poll_results(poll_id: int,
         votes=votes_list,
         avg_values=avg_res_list,
         response_rate=response_rate_val,
-        avg_completion_time=avg_completion_time_seconds
+        avg_completion_time=avg_completion_time_seconds,
     )
     return results_response
 
 
-async def get_text_answers(
-        poll_id: int,
-        user_id: int,
-        db: AsyncSession
-):
+async def get_text_answers(poll_id: int, user_id: int, db: AsyncSession):
     """Проверка существования опроса"""
-    poll_query = select(Poll).where(
-        and_(Poll.id == poll_id, Poll.created_by_user_id == user_id)
-    )
+    poll_query = select(Poll).where(and_(Poll.id == poll_id, Poll.created_by_user_id == user_id))
     result_poll = await db.execute(poll_query)
     poll = result_poll.scalar_one_or_none()
     if poll is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Опрос не найден или не активен"
+            status_code=status.HTTP_404_NOT_FOUND, detail="Опрос не найден или не активен"
         )
     all_answers = []
 
@@ -733,8 +733,8 @@ async def get_text_answers(
         .join(Question, Answer.question_id == Question.id)
         .where(
             Question.poll_id == poll_id,
-            Question.type.in_(['single_choice', 'multiple_choice']),
-            Answer.option_id.isnot(None)
+            Question.type.in_(["single_choice", "multiple_choice"]),
+            Answer.option_id.isnot(None),
         )
     )
     result = await db.execute(choice_query)
@@ -746,11 +746,7 @@ async def get_text_answers(
         select(Question.text, QuestionOption.text)
         .join(Answer, Answer.option_id == QuestionOption.id)
         .join(Question, Answer.question_id == Question.id)
-        .where(
-            Question.poll_id == poll_id,
-            Question.type == 'scale',
-            Answer.option_id.isnot(None)
-        )
+        .where(Question.poll_id == poll_id, Question.type == "scale", Answer.option_id.isnot(None))
     )
     result = await db.execute(scale_query)
     for q_text, opt_text in result.all():
@@ -760,21 +756,19 @@ async def get_text_answers(
 
 
 async def get_aggregate_val(
-        poll_id: int,
-        user_id: int,
-        db: AsyncSession,
-        categorical_question_id: int, scale_question_id: int
+    poll_id: int,
+    user_id: int,
+    db: AsyncSession,
+    categorical_question_id: int,
+    scale_question_id: int,
 ):
     """Проверка существования опроса"""
-    poll_query = select(Poll).where(
-        and_(Poll.id == poll_id, Poll.created_by_user_id == user_id)
-    )
+    poll_query = select(Poll).where(and_(Poll.id == poll_id, Poll.created_by_user_id == user_id))
     result_poll = await db.execute(poll_query)
     poll = result_poll.scalar_one_or_none()
     if poll is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Опрос не найден или не активен"
+            status_code=status.HTTP_404_NOT_FOUND, detail="Опрос не найден или не активен"
         )
     # Создаём алиасы для одной и той же таблицы QuestionOption
     category_option = aliased(QuestionOption)  # для ответа на категориальный вопрос
@@ -784,9 +778,9 @@ async def get_aggregate_val(
     aggregation_query = (
         select(
             # Берём ТЕКСТ варианта из категориального ответа
-            category_option.text.label('category'),
+            category_option.text.label("category"),
             # Среднее число из шкального ответа
-            func.avg(cast(scale_option.text, Integer)).label('avg_scale')
+            func.avg(cast(scale_option.text, Integer)).label("avg_scale"),
         )
         .select_from(Submission)
         # Джойним ответы (категориальные)
@@ -794,23 +788,20 @@ async def get_aggregate_val(
         .join(category_option, category_option.id == Answer.option_id)
         .join(Question, Question.id == category_option.question_id)
         .where(Question.id == categorical_question_id)  # ID вопроса "Отдел"
-
         # Джойним ответы на шкальный вопрос (через алиас)
         .join(
             scale_answer,
             and_(
                 scale_answer.submission_id == Submission.id,
-                scale_answer.question_id == scale_question_id
-            )
+                scale_answer.question_id == scale_question_id,
+            ),
         )
         .join(scale_option, scale_option.id == scale_answer.option_id)
-        .where(scale_option.text.regexp_match(r'^-?\d+$'))
-
+        .where(scale_option.text.regexp_match(r"^-?\d+$"))
         .group_by(category_option.text)
     )
     result = await db.execute(aggregation_query)
     aggregation_data = [
-        {"category": row.category, "avg_scale": float(row.avg_scale)}
-        for row in result
+        {"category": row.category, "avg_scale": float(row.avg_scale)} for row in result
     ]
     return aggregation_data

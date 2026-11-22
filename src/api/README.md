@@ -30,5 +30,3 @@ DATABASE_URL=postgresql+asyncpg://user:pass@localhost/dbname
 ### Открыть swagger:
 
 http://localhost:8000/docs
-
-
