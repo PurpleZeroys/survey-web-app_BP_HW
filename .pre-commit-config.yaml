@@ -1,0 +1,31 @@
+# Установка: poetry run pre-commit install
+# Разовый прогон по всему проекту: poetry run pre-commit run --all-files
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace      # убирает хвостовые пробелы
+      - id: end-of-file-fixer        # пустая строка в конце файла
+      - id: check-yaml               # валидность YAML (docker-compose, CI)
+      - id: check-toml               # валидность pyproject.toml
+      - id: check-added-large-files  # не даст закоммитить файлы > 500 КБ
+      - id: detect-private-key       # защита от утечки ключей
+      - id: mixed-line-ending        # единые LF-окончания строк
+        args: [--fix=lf]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.4
+    hooks:
+      - id: ruff                     # линтер с автофиксом
+        args: [--fix]
+      - id: ruff-format              # форматтер (замена black)
+
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.13.0
+    hooks:
+      - id: mypy
+        files: ^src/
+        additional_dependencies:
+          - pydantic
+          - pydantic-settings
+          - types-PyYAML
