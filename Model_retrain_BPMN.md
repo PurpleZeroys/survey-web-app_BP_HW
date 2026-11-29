@@ -14,9 +14,6 @@
 
 Схема в виде изображения (файл `model_retrain_pipeline.png` в этом же репозитории):
 
-![Схема процесса обновления ML-модели](model_retrain_pipeline.png)
-
-Ниже - та же схема в формате Mermaid
 
 ```mermaid
 flowchart TD
